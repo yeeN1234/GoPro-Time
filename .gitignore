@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.env
+.env.*
+*.log
+*.tgz
+*.zip
+*.[eE][xX][eE]
+*.[mM][pP]4
+*.[lL][rR][vV]
+*.[tT][hH][mM]
+*.[mM][oO][vV]
+*.360
+Thumbs.db

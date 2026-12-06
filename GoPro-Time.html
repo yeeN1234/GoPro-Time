@@ -1,0 +1,866 @@
+<!doctype html>
+<html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GoPro 時間浮水印</title>
+<style>
+:root{color-scheme:dark;accent-color:#6ee7c4}*{box-sizing:border-box}body{max-width:1040px;margin:5vh auto;padding:0 24px 32px;background:#10161d;color:#edf3f6;font:16px/1.5 system-ui}h1{font-size:clamp(24px,4vw,36px);margin:0}header,.toolbar,.timeline{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between}input,button{font:inherit}button{border:1px solid #455561;border-radius:8px;background:#202e39;padding:7px 14px;cursor:pointer}button.primary{background:#6ee7c4;border-color:transparent;color:#10221d;font-weight:650}button:disabled{opacity:.45;cursor:default}section{position:relative;display:grid;place-items:center;background:#070b10;min-height:clamp(210px,45vw,430px);border:1px solid #293640;border-radius:14px;overflow:hidden}video{display:block;width:100%;max-height:59vh}video:not([src]){display:none}#placeholder{color:#a6b6c2}#frame{position:relative;width:100%}#stamp{position:absolute;top:5%;left:3.5%;background:#000a;color:white;padding:0 .25em;font:clamp(13px,2.2vw,29px) Consolas,monospace;pointer-events:none}#stamp:empty{display:none}.timeline{margin:15px 0;font-variant-numeric:tabular-nums}.timeline input{flex:1;min-width:110px}input[type=number]{width:7em;padding:4px}small,#status{color:#b6c8d4}#renderStatus{min-height:1.5em;color:#6ee7c4}progress{width:min(100%,400px)}[hidden]{display:none!important}
+</style>
+<style>
+#frame { width: fit-content; max-width: 100%; }
+video { width: auto; height: auto; max-width: 100%; }
+body { max-width: 1380px; }
+.workspace { display:grid; grid-template-columns:minmax(220px,300px) minmax(0,1fr); gap:24px; margin-top:20px; }
+.workspace.local { grid-template-columns:minmax(0,1fr); }
+aside { min-width:0; border:1px solid #293640; border-radius:14px; background:#141e27; padding:16px; align-self:start; }
+aside h2 { margin:0; font-size:18px; }
+#cameraStatus { margin:8px 0 12px; color:#b6c8d4; }
+#cameraFilter { width:100%; border:1px solid #455561; border-radius:8px; padding:7px 10px; margin-bottom:8px; }
+#cameraList { display:grid; gap:4px; max-height:58vh; overflow:auto; }
+.clip { text-align:left; display:grid; grid-template-columns:64px minmax(0,1fr); gap:10px; border-color:transparent; background:transparent; }
+.clip:not(:disabled):hover,.clip[aria-current="true"] { background:#263b44; border-color:#53746f; }
+.clip img { width:64px; aspect-ratio:16/9; object-fit:cover; border-radius:4px; background:#080e14; align-self:center; }
+.clip img:not([src]) { visibility:hidden; }
+.clip span { align-self:center; overflow-wrap:anywhere; }
+.clip small { display:block; white-space:nowrap; }
+.clip .capture-time { color:#b5e8dc; font-variant-numeric:tabular-nums; }
+.clip .capture-time.pending { color:#a6b6c2; }
+.clip:disabled { cursor:wait; }
+.clip.loading { opacity:1; border-color:#4c8c7d; background:#23483f; }
+#cameraActivity { border-radius:8px; background:#1d3635; color:#a9e7d6; font-size:.85rem; margin:0 0 10px; padding:7px 10px; overflow-wrap:anywhere; }
+#cameraActivity.error { background:#382727; color:#ffc1b3; }
+#bufferState { position:absolute; right:12px; bottom:12px; border-radius:7px; padding:4px 9px; background:#13292de8; color:#beeee2; font-size:.85rem; pointer-events:none; }
+#importOverlay { position:absolute; inset:0; z-index:1; display:grid; place-items:center; overflow:auto; padding:14px; background:radial-gradient(ellipse at 50% 18%, #1d3d39, #0c151c 72%); }
+.import-card { width:min(100%,420px); padding:clamp(16px,4vw,30px); border:1px solid #426762; border-radius:16px; background:#14242c; box-shadow:0 18px 46px #070e14b8; }
+.import-top { display:flex; gap:14px; align-items:center; }
+.import-spinner { flex:none; width:38px; height:38px; border:3px solid #2c514e; border-top-color:#7af3cf; border-radius:50%; animation:import-spin 1s linear infinite; }
+@keyframes import-spin { to { transform:rotate(360deg); } }
+.import-card h2 { margin:0; font-size:clamp(18px,3vw,23px); }
+#importName { margin:2px 0 0; color:#b4c8ca; overflow-wrap:anywhere; }
+.import-progress { margin-top:20px; }
+#importMeter { display:block; width:100%; height:8px; border:0; border-radius:9px; overflow:hidden; background:#294044; }
+#importMeter::-webkit-progress-bar { background:#294044; }
+#importMeter::-webkit-progress-value { border-radius:9px; background:linear-gradient(90deg,#45c5af,#8bf8d2); }
+.import-amount { display:flex; justify-content:space-between; gap:8px; margin:7px 0 0; font-size:.85rem; font-variant-numeric:tabular-nums; }
+#importBytes { color:#b4c8ca; }
+#importPercent { color:#92f2d5; font-weight:700; white-space:nowrap; }
+.playback-speed { display:flex; align-items:center; gap:7px; white-space:nowrap; color:#b6c8d4; font-size:.9rem; }
+.playback-speed select { min-width:5.5em; border:1px solid #455561; border-radius:8px; background:#202e39; color:#edf3f6; padding:7px 9px; font:inherit; font-variant-numeric:tabular-nums; }
+.playback-speed select:disabled { opacity:.45; }
+#playerShell:fullscreen { display:flex; flex-direction:column; justify-content:center; padding:14px; background:#070b10; }
+#playerShell:fullscreen #player { flex:1; min-height:0; }
+#playerShell:fullscreen video { max-height:calc(100vh - 100px); }
+#playerShell:fullscreen .timeline { padding:0 8px; margin:12px 0 0; }
+#workspace.theater { grid-template-columns:minmax(0,1fr); }
+#workspace.theater #cameraPanel { display:none; }
+#workspace.theater video { max-height:73vh; }
+#playerShell.mini { position:fixed; z-index:5; right:16px; bottom:16px; width:min(38vw,390px); min-width:min(270px,calc(100vw - 32px)); }
+#playerShell.mini #player { min-height:0; aspect-ratio:16/9; box-shadow:0 8px 26px #0009; }
+#playerShell.mini .timeline { display:none; }
+#playerShell.mini video { max-height:min(55vh,220px); }
+#playerShell.mini #stamp { font-size:clamp(10px,2vw,16px); }
+#leaveMini { position:absolute; top:7px; right:7px; z-index:3; font-size:.8rem; }
+#shortcutNotice { position:absolute; z-index:2; bottom:12px; left:50%; transform:translateX(-50%); max-width:calc(100% - 24px); text-align:center; padding:5px 10px; background:#13292df0; color:#beeee2; border-radius:8px; pointer-events:none; }
+#shortcuts { width:min(580px,calc(100% - 26px)); max-height:88vh; padding:20px; border:1px solid #426762; border-radius:14px; background:#14242c; color:#edf3f6; }
+#shortcuts::backdrop { background:#070e14b8; }
+#shortcuts header h2 { margin:0; font-size:20px; }
+#shortcuts dl { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.25fr); gap:0 12px; margin-bottom:0; font-size:.9rem; }
+#shortcuts dt,#shortcuts dd { margin:0; padding:6px 0; border-bottom:1px solid #293b42; }
+#shortcuts dt { color:#92f2d5; font-weight:650; }
+@media (prefers-reduced-motion:reduce) { .import-spinner { animation:none; } }
+#status { margin-top:0; overflow-wrap:anywhere; }
+.bounds { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; border-block:1px solid #293640; padding:12px 0; }
+.bounds label { display:flex; align-items:center; gap:6px; }
+#rangeInfo { width:100%; color:#b6c8d4; }
+#rangeInfo.invalid { color:#ffac9c; }
+#rangeTrack { position:relative; height:5px; border-radius:4px; background:#293640; overflow:hidden; margin:-8px 0 14px; }
+#rangeFill { position:absolute; height:100%; background:#6ee7c4; border-radius:4px; }
+@media (max-width:800px) { .workspace { grid-template-columns:minmax(0,1fr); } #cameraList { max-height:200px; } }
+@media (max-width:560px) { section { min-height: 190px; } #position { width: 100%; } }
+</style>
+<header><h1>GoPro 時間浮水印</h1>
+<button id="open" class="primary">開啟 MP4</button>
+<input id="file" type="file" accept=".mp4,video/mp4" hidden></header>
+<div id="workspace" class="workspace">
+<aside id="cameraPanel" aria-labelledby="cameraTitle">
+<div class="toolbar"><h2 id="cameraTitle">GoPro 影片</h2><button id="cameraRefresh">重新整理</button></div>
+<p id="cameraStatus" role="status">正在尋找 USB 相機…</p>
+<p id="cameraActivity" role="status" hidden></p>
+<input id="cameraFilter" type="search" placeholder="搜尋檔名" aria-label="搜尋 GoPro 影片" disabled>
+<div id="cameraList"></div>
+</aside>
+<main>
+<p id="status" role="status">等待影片</p>
+<div id="playerShell">
+<section id="player">
+<span id="placeholder">開啟 GoPro 原片以預覽</span>
+<div id="frame" hidden><video id="video" playsinline></video><output id="stamp"></output></div>
+<span id="bufferState" role="status" hidden>正在讀取預覽畫面…</span>
+<span id="shortcutNotice" role="status" hidden></span>
+<button id="leaveMini" hidden>返回播放器</button>
+<div id="importOverlay" hidden>
+  <div class="import-card">
+    <div class="import-top" role="status">
+      <span class="import-spinner" aria-hidden="true"></span>
+      <div><h2 id="importHeading">正在載入 GoPro 影片</h2><p id="importName"></p></div>
+    </div>
+    <div class="import-progress">
+      <progress id="importMeter" max="100" aria-label="影片載入進度"></progress>
+      <p class="import-amount"><span id="importBytes"></span><span id="importPercent"></span></p>
+    </div>
+  </div>
+</div>
+</section>
+<div class="timeline">
+  <button id="play" disabled>播放</button>
+  <label class="playback-speed">播放速度
+    <select id="speed" disabled>
+      <option value="0.0625">1/16×</option>
+      <option value="0.5">0.5×</option>
+      <option value="1" selected>1×</option>
+      <option value="2">2×</option>
+      <option value="4">4×</option>
+      <option value="16">16×</option>
+    </select>
+  </label>
+  <input id="seek" aria-label="影片時間軸" type="range" min="0" max="0" step="0.001" value="0" disabled>
+  <span id="position">00:00.000 / 00:00.000</span>
+  <button id="fullscreen" title="全螢幕 (F)" disabled>全螢幕</button>
+  <button id="shortcutHelp" title="快捷鍵 (Shift + ?)" aria-haspopup="dialog">快捷鍵</button>
+</div>
+</div>
+<div id="rangeTrack" aria-hidden="true"><span id="rangeFill"></span></div>
+<div class="bounds" aria-label="匯出區段">
+<label>起點（秒） <input type="number" id="cutStart" value="0" min="0" step="any" disabled></label>
+<button id="markStart" disabled>設為起點</button>
+<label>終點（秒） <input type="number" id="cutEnd" min="0" step="any" disabled></label>
+<button id="markEnd" disabled>設為終點</button>
+<button id="resetRange" disabled>選整段</button>
+<small id="rangeInfo">拖曳時間軸後，可用目前位置標記起點或終點。</small>
+</div>
+<p class="toolbar"><label>時間校正（秒） <input type="number" id="offset" value="0" step="1" min="-3155760000" max="3155760000"></label>
+<button id="proxy" title="產生 720p 播放副本，加快播放與拖曳。匯出仍使用原片。" disabled>建立流暢預覽</button>
+<button id="downloadOriginal" hidden>下載高清原片</button>
+<button id="exportBtn" class="primary" disabled>匯出浮水印 MP4</button></p>
+<small>優先使用 GoPro 寫入每個檔案的本地拍攝時間。可用秒數校正。適用一般速度錄影。</small>
+<p id="renderStatus" role="status"></p><progress id="progress" max="1" hidden></progress>
+</main></div>
+<dialog id="shortcuts" aria-labelledby="shortcutTitle">
+  <header><h2 id="shortcutTitle">播放器快捷鍵</h2><form method="dialog"><button>關閉</button></form></header>
+  <dl>
+    <dt>空白鍵／K</dt><dd>播放或暫停</dd>
+    <dt>鍵盤媒體鍵</dt><dd>播放、暫停、停止或換片</dd>
+    <dt>J／L</dt><dd>後退／快進 10 秒</dd>
+    <dt>←／→</dt><dd>後退／快進 5 秒</dd>
+    <dt>Home／End</dt><dd>跳到影片開頭或結尾</dd>
+    <dt>0–9</dt><dd>跳到影片的 0%–90%</dd>
+    <dt>,／.</dt><dd>暫停時，倒退或前進一格</dd>
+    <dt>&lt;／&gt;</dt><dd>降低或提高播放速度</dd>
+    <dt>↑／↓</dt><dd>提高或降低音量 5%</dd>
+    <dt>M</dt><dd>靜音或取消靜音</dd>
+    <dt>F／Esc</dt><dd>切換全螢幕／退出全螢幕</dd>
+    <dt>T／I</dt><dd>切換劇院模式／小視窗</dd>
+    <dt>C</dt><dd>切換影片內可用的字幕</dd>
+    <dt>Ctrl + ←／→</dt><dd>跳到上一章或下一章（影片有章節時）</dd>
+    <dt>Shift + P／N</dt><dd>上一支／下一支 GoPro 影片</dd>
+    <dt>/</dt><dd>搜尋 GoPro 影片</dd>
+    <dt>Shift + ?</dt><dd>開啟快捷鍵清單</dd>
+  </dl>
+</dialog>
+<script src="GoPro-Metadata.js?v=2"></script>
+<script>
+const el = id => document.getElementById(id);
+const video = el('video');
+const seek = el('seek');
+const desktop = location.protocol === 'http:';
+let base = null, sourceUrl, selection = 0, source, busy = false;
+let drag = false, resume = false, seekFrame = 0;
+let catalog, querying = false, activeCameraId;
+let loadingClip = null;
+let selectedBlob, shownFrame, frameTiming, noticeTimer;
+const captureTimes = new Map();
+const pendingTimes = new Set();
+let timeQueue = [];
+const thumbnails = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    entry.target.src = entry.target.dataset.src;
+    thumbnails.unobserve(entry.target);
+  }
+}, { root: el('cameraList'), rootMargin:'60px' });
+function format(seconds) { return new Date(seconds*1000).toISOString().slice(0,19).replace('T',' '); }
+function elapsed(seconds) {
+  const minutes = Math.floor(seconds / 60);
+  return String(minutes).padStart(2,'0') + ':' + (Math.floor(seconds % 60 * 1000)/1000).toFixed(3).padStart(6,'0');
+}
+function clock() { return base === null || !el('offset').validity.valid ? null : base + Number(el('offset').value); }
+function setText(id, label) {
+  const element = el(id);
+  if (element.textContent !== label) element.textContent = label;
+}
+function selectedRange() {
+  const start = el('cutStart').valueAsNumber;
+  const end = el('cutEnd').valueAsNumber;
+  return Number.isFinite(start) && Number.isFinite(end) && start >= 0 &&
+    end <= source?.duration && end > start ? { start, end } : null;
+}
+function updateRange() {
+  const duration = source?.duration;
+  const range = selectedRange();
+  const editable = Boolean(duration) && !busy;
+  for (const id of ['cutStart','cutEnd','markStart','markEnd','resetRange']) el(id).disabled = !editable;
+  for (const id of ['markStart','markEnd']) el(id).disabled ||= seek.disabled;
+  const fill = el('rangeFill');
+  fill.style.left = range ? range.start/duration*100 + '%' : '0';
+  fill.style.width = range ? (range.end-range.start)/duration*100 + '%' : '0';
+  el('rangeInfo').classList.toggle('invalid', Boolean(duration && !range));
+  const time = clock();
+  setText('rangeInfo', range ? '區段 ' + elapsed(range.start) + ' – ' + elapsed(range.end) +
+    ' · 長度 ' + elapsed(range.end-range.start) + (time === null ? '' :
+      ' · 起點拍攝時間 ' + format(time + Math.floor(range.start))) :
+    duration ? '請設定有效的起點與終點，終點須晚於起點。' : '拖曳時間軸後，可用目前位置標記起點或終點。');
+  el('exportBtn').disabled = busy || !(source?.id || source?.cameraId) || time === null || !range;
+}
+function setDuration(duration) {
+  if (!source || source.duration || !Number.isFinite(duration) || duration <= 0) return;
+  source.duration = duration;
+  el('cutStart').value = 0;
+  el('cutEnd').value = duration;
+  updateRange();
+}
+for (const [button, field] of [['markStart','cutStart'],['markEnd','cutEnd']]) {
+  el(button).onclick = () => {
+    el(field).value = Math.min(video.currentTime, source.duration);
+    updateRange();
+  };
+  el(field).oninput = updateRange;
+}
+el('resetRange').onclick = () => {
+  el('cutStart').value = 0;
+  el('cutEnd').value = source.duration;
+  updateRange();
+};
+function refresh(frame = video.currentTime) {
+  const seconds = drag ? Number(seek.value) : frame;
+  if (!drag) seek.value = video.currentTime;
+  setText('position', elapsed(seconds) + ' / ' + elapsed(video.duration || 0));
+  const start = clock();
+  const value = start === null ? '' : format(start + Math.floor(seconds));
+  setText('stamp', value);
+  el('proxy').hidden = Boolean(source?.isLrv);
+  el('proxy').disabled = busy || !source?.id;
+  el('downloadOriginal').hidden = !source?.cameraId;
+  el('downloadOriginal').disabled = busy;
+  setText('proxy', source?.preview ? (source.usingPreview ? '切回原始畫質' : '使用流暢預覽') : '建立流暢預覽');
+  el('open').disabled = busy;
+}
+function syncPlayback() {
+  const playable = !video.error && Number.isFinite(video.duration) && video.duration > 0;
+  seek.max = playable ? video.duration : 0;
+  seek.disabled = el('play').disabled = el('speed').disabled = el('fullscreen').disabled = busy || !playable;
+  if (playable) setDuration(video.duration);
+  el('play').textContent = video.paused ? '播放' : '暫停';
+}
+function syncClipButton(button) {
+  button.disabled = busy;
+  button.classList.toggle('loading', button.dataset.cameraId === loadingClip?.id);
+}
+function setBusy(value) {
+  busy = value;
+  el('cameraRefresh').disabled = busy || querying;
+  el('cameraFilter').disabled = busy || !catalog?.videos.length;
+  el('offset').disabled = busy;
+  el('leaveMini').disabled = busy;
+  el('frame').inert = busy;
+  if (busy) el('shortcutNotice').hidden = true;
+  for (const button of el('cameraList').querySelectorAll('.clip')) syncClipButton(button);
+  syncPlayback();
+  refresh();
+  updateRange();
+}
+if (video.requestVideoFrameCallback) {
+  const displayFrame = (_, frame) => {
+    shownFrame = frame.mediaTime;
+    refresh(frame.mediaTime);
+    video.requestVideoFrameCallback(displayFrame);
+  };
+  video.requestVideoFrameCallback(displayFrame);
+}
+for (const event of ['timeupdate','seeked','loadedmetadata','pause','play']) video.addEventListener(event, () => {
+  syncPlayback();
+  refresh();
+});
+video.addEventListener('loadedmetadata', updateRange);
+video.addEventListener('emptied',() => { shownFrame = undefined; frameTiming = undefined; });
+video.addEventListener('waiting',() => { el('bufferState').hidden = busy || !source?.isLrv; });
+for (const event of ['playing','seeked','pause','error','emptied']) {
+  video.addEventListener(event,() => { el('bufferState').hidden = true; });
+}
+el('play').onclick = () => video.paused ? video.play().catch(showError) : video.pause();
+function applyPlaybackRate(rate) {
+  try {
+    video.playbackRate = rate;
+    video.defaultPlaybackRate = rate;
+    el('speed').value = String(rate);
+    return true;
+  } catch {
+    el('speed').value = String(video.playbackRate);
+    showError(Error('這個瀏覽器無法使用所選的播放速度。'));
+    return false;
+  }
+}
+el('speed').onchange = () => applyPlaybackRate(Number(el('speed').value));
+video.onclick = () => el('play').click();
+seek.onpointerdown = () => { drag = true; resume = !video.paused; video.pause(); };
+seek.oninput = () => {
+  const time = Number(seek.value);
+  cancelAnimationFrame(seekFrame);
+  seekFrame = requestAnimationFrame(() => {
+    if (drag && video.fastSeek) video.fastSeek(time);
+    else video.currentTime = time;
+  });
+  if (drag) refresh();
+};
+function finishSeek() {
+  if (!drag) return;
+  const time = Number(seek.value);
+  drag = false;
+  cancelAnimationFrame(seekFrame);
+  video.currentTime = time;
+  if (resume) video.play().catch(showError);
+}
+window.addEventListener('pointerup', finishSeek);
+window.addEventListener('pointercancel', finishSeek);
+el('offset').oninput = () => { refresh(); updateRange(); };
+
+function showError(error) { el('renderStatus').textContent = error.message; }
+async function request(route, data) {
+  const res = await fetch(route, data === undefined ? {} : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
+  });
+  const result = await res.json();
+  if (!res.ok) throw Error(result.error);
+  return result;
+}
+
+async function mp4Reader(media, file) {
+  if (file) return { size:file.size, read:(a,b) => file.slice(a,b).arrayBuffer() };
+  const response = await fetch(media,{ method:'HEAD' });
+  const size = Number(response.headers.get('Content-Length'));
+  if (!response.ok || !Number.isSafeInteger(size) || size<8) throw Error('無法讀取 MP4 檔頭');
+  return {
+    size,
+    read:async (a,b) => {
+      const res = await fetch(media,{ headers:{ Range:'bytes=' + a + '-' + (b-1) } });
+      if (res.status!==206) {
+        await res.body?.cancel();
+        throw Error('無法讀取影片檔頭');
+      }
+      return res.arrayBuffer();
+    }
+  };
+}
+
+async function load(input, file) {
+  const ticket = ++selection;
+  source = input;
+  selectedBlob = file;
+  frameTiming = undefined;
+  shownFrame = undefined;
+  base = null;
+  activeCameraId = input.cameraId;
+  for (const button of el('cameraList').querySelectorAll('.clip')) {
+    button.setAttribute('aria-current', String(button.dataset.cameraId === activeCameraId));
+  }
+  el('cutStart').value = 0;
+  el('cutEnd').value = '';
+  video.defaultPlaybackRate = video.playbackRate = 1;
+  el('speed').value = '1';
+  if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+  if (file || input.media) video.src = file ? (sourceUrl = URL.createObjectURL(file)) : input.media;
+  else {
+    video.removeAttribute('src');
+    video.load();
+  }
+  el('frame').hidden = !file && !input.media;
+  el('placeholder').hidden = !el('frame').hidden;
+  setText('placeholder',input.cameraId ? '這支影片沒有可用的低畫質副本。下載高清原片後即可開啟。' : '開啟 GoPro 原片以預覽');
+  el('bufferState').hidden = true;
+  el('renderStatus').textContent = '';
+  el('status').textContent = input.name + ' · 讀取 MP4 檔頭…';
+  refresh();
+  updateRange();
+  try {
+    let time;
+    if (input.cameraId && !input.id) {
+      const cached = captureTimes.get(input.cameraId);
+      time = cached && !cached.error ? cached : await request('/camera/time/' + input.cameraId);
+    } else {
+      time = await findClock(await mp4Reader(input.media,file));
+    }
+    if (ticket !== selection) return;
+    base = time.localClock;
+    const { zone } = time;
+    const zoneLabel = time.source === 'CDAT' ? 'GoPro 檔案拍攝時間' : zone === null ? 'MP4 檔頭原值' :
+      'GoPro 時區 UTC' + (zone < 0 ? '−' : '+') + String(Math.floor(Math.abs(zone)/60)).padStart(2,'0') +
+      ':' + String(Math.abs(zone)%60).padStart(2,'0');
+    el('status').textContent = input.name + ' · ' + format(base) + ' · ' +
+      (input.isLrv ? 'USB 低畫質預覽 · ' : '') + zoneLabel;
+    if (input.isLrv && time.duration > 0) {
+      if (!source.duration || el('cutEnd').valueAsNumber === source.duration) el('cutEnd').value = time.duration;
+      source.duration = time.duration;
+    }
+    refresh();
+    updateRange();
+  } catch (error) {
+    if (ticket === selection) el('status').textContent = input.name + ' · ' + error.message;
+  }
+}
+el('open').onclick = async () => {
+  if (!desktop) return el('file').click();
+  try {
+    const input = await request('/open', {});
+    if (input) await load(input);
+  } catch (error) { showError(error); }
+};
+el('file').onchange = () => {
+  const file = el('file').files[0];
+  if (file) load({ name: file.name }, file);
+};
+video.onerror = () => {
+  syncPlayback();
+  updateRange();
+  showError(Error(source?.isLrv ? 'USB 預覽中斷，可重新點選影片，或下載高清原片。' :
+    desktop ? '無法直接播放原片，請建立流暢預覽。' : '無法播放此編碼，請從 GoPro-Time.cmd 開啟 App。'));
+};
+async function render(proxy, download = false) {
+  if (busy) return;
+  const range = proxy || download ? null : selectedRange();
+  if (!proxy && !download && !range) return;
+  const total = proxy ? video.duration : range ? range.end-range.start : null;
+  const whole = range && range.start===0 && range.end===source.duration;
+  if (source.isLrv) video.pause();
+  setBusy(true);
+  el('renderStatus').textContent = proxy ? '正在準備預覽…' : '選擇儲存位置…';
+  try {
+    const task = await request(download ? '/camera/save' : proxy ? '/proxy' : '/export',
+      { id:source.id, cameraId:source.cameraId, clock:clock(), range:whole ? null : range });
+    if (!task) { el('renderStatus').textContent = ''; return; }
+    const meter = el('progress');
+    meter.hidden = false;
+    for (;;) {
+      const job = await request('/jobs/' + task.id);
+      if (job.status === 'error') throw Error(job.error);
+      if (job.status === 'done') {
+        if (job.input) source.id = job.input.id;
+        if (download && (!source.media || video.error)) await load({ ...job.input, cameraId:source.cameraId });
+        if (proxy) {
+          source.preview = job.preview.media;
+          switchPreview(true);
+        }
+        el('renderStatus').textContent = proxy ? '流暢預覽已就緒' : (download ? '已下載原片 ' : '已匯出 ') + job.output;
+        return;
+      }
+      if (job.transfer) {
+        const { bytes, total:expected } = job.transfer;
+        setText('importName',source.name);
+        showImportProgress('正在下載高清原片',sizeLabel(bytes) +
+          (expected ? ' / ' + sizeLabel(expected) : ''),expected ? Math.min(100,Math.floor(bytes/expected*100)) : undefined);
+        el('importOverlay').hidden = false;
+        meter.hidden = true;
+      } else if (download) {
+        if (!el('importOverlay').hidden) showImportProgress('正在儲存高清原片','USB 傳輸完成');
+        setText('renderStatus','正在儲存高清原片…');
+        meter.removeAttribute('value');
+      } else if (Number.isFinite(total) && total > 0) {
+        el('importOverlay').hidden = true;
+        meter.hidden = false;
+        setText('renderStatus',(proxy ? '預覽處理中　' : '匯出中　') + elapsed(job.seconds));
+        meter.value = Math.min(job.seconds / total, 1);
+      }
+      else meter.removeAttribute('value');
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  } catch (error) { showError(error); }
+  finally {
+    el('importOverlay').hidden = true;
+    el('progress').hidden = true;
+    setBusy(false);
+    readQueuedTimes();
+  }
+}
+function switchPreview(usePreview) {
+  const position = video.currentTime;
+  const playing = !video.paused;
+  source.usingPreview = usePreview;
+  video.src = usePreview ? source.preview : source.media;
+  video.addEventListener('loadedmetadata', () => {
+    video.currentTime = Math.min(position, video.duration);
+    if (playing) video.play().catch(showError);
+  }, { once: true });
+  refresh();
+}
+el('proxy').onclick = () => source?.preview ? switchPreview(!source.usingPreview) : render(true);
+el('downloadOriginal').onclick = () => render(false,true);
+el('exportBtn').onclick = () => render(false);
+function sizeLabel(bytes) {
+  if (!Number.isFinite(bytes)) return '';
+  return bytes < 1e9 ? (bytes/1e6).toFixed(0) + ' MB' : (bytes/1e9).toFixed(1) + ' GB';
+}
+function showCaptureTime(label, metadata) {
+  label.classList.toggle('pending', !metadata || metadata.error);
+  if (metadata && !metadata.error) {
+    label.textContent = format(metadata.localClock);
+    label.title = metadata.source === 'CDAT' ? 'GoPro 為此檔案記錄的本地拍攝時間' :
+      metadata.zone === null ? 'MP4 檔頭時間，無時區資料' : 'MP4 檔頭時間，已套用 GoPro 記錄的時區';
+  } else {
+    label.textContent = metadata ? '拍攝時間暫不可讀取' : '讀取拍攝時間…';
+    label.title = metadata?.error || '';
+  }
+}
+function readQueuedTimes() {
+  while (!busy && pendingTimes.size < 3 && timeQueue.length) {
+    const id = timeQueue.shift();
+    if (pendingTimes.has(id) || captureTimes.has(id)) continue;
+    pendingTimes.add(id);
+    request('/camera/time/' + id).then(metadata => {
+      if (!Number.isFinite(metadata.localClock)) throw Error('請從 GoPro-Time.cmd 重新開啟新版 App。');
+      return metadata;
+    }).catch(error => ({ error: error.message })).then(metadata => {
+      captureTimes.set(id, metadata);
+      const label = el('cameraList').querySelector('[data-camera-id="' + id + '"] .capture-time');
+      if (label) showCaptureTime(label,metadata);
+    }).finally(() => {
+      pendingTimes.delete(id);
+      readQueuedTimes();
+    });
+  }
+}
+function drawCameraList() {
+  thumbnails.disconnect();
+  const query = el('cameraFilter').value.trim().toLowerCase();
+  const matching = catalog.videos.filter(file => file.name.toLowerCase().includes(query));
+  const nodes = matching.map(file => {
+    const button = document.createElement('button');
+    button.className = 'clip';
+    button.dataset.cameraId = file.id;
+    syncClipButton(button);
+    button.title = file.folder + '/' + file.name;
+    button.setAttribute('aria-current', String(file.id === activeCameraId));
+    const name = document.createElement('span');
+    name.textContent = file.name;
+    const date = document.createElement('small');
+    date.className = 'capture-time';
+    showCaptureTime(date,captureTimes.get(file.id));
+    const size = document.createElement('small');
+    size.textContent = sizeLabel(file.bytes);
+    name.append(date,size);
+    const image = document.createElement('img');
+    image.alt = '';
+    image.dataset.src = '/camera/thumb/' + file.id;
+    image.onerror = () => image.removeAttribute('src');
+    thumbnails.observe(image);
+    button.append(image,name);
+    button.onclick = () => importClip(file);
+    return button;
+  });
+  if (!nodes.length && query && catalog.videos.length) nodes.push('找不到符合檔名的影片');
+  el('cameraList').replaceChildren(...nodes);
+  const visible = new Set(matching.map(file => file.id));
+  timeQueue = [...visible, ...catalog.videos.map(file => file.id).filter(id => !visible.has(id))];
+  readQueuedTimes();
+}
+async function scanCamera() {
+  if (querying || busy) return;
+  querying = true;
+  el('cameraRefresh').disabled = true;
+  try {
+    const result = await request('/camera');
+    if (JSON.stringify(catalog) !== JSON.stringify(result)) {
+      catalog = result;
+      setText('cameraStatus', catalog.model ? catalog.model + ' · ' + catalog.videos.length + ' 支影片' : '等待 GoPro USB 連線');
+      el('cameraFilter').disabled = busy || !catalog.videos.length;
+      drawCameraList();
+    }
+  } catch (error) {
+    catalog = undefined;
+    timeQueue = [];
+    el('cameraFilter').disabled = true;
+    el('cameraList').replaceChildren();
+    setText('cameraStatus', error.message);
+  } finally {
+    querying = false;
+    el('cameraRefresh').disabled = busy;
+  }
+}
+function showCameraActivity(message, error = false) {
+  const activity = el('cameraActivity');
+  activity.hidden = !message;
+  activity.classList.toggle('error', error);
+  setText('cameraActivity',message);
+}
+function showImportProgress(title, detail, percent) {
+  const meter = el('importMeter');
+  setText('importHeading',title);
+  setText('importBytes',detail);
+  setText('importPercent',percent === undefined ? '' : percent + '%');
+  if (percent === undefined) meter.removeAttribute('value');
+  else meter.value = percent;
+}
+async function waitForFirstFrame() {
+  const message = 'GoPro 的低畫質副本無法播放，可重新點選影片，或下載高清原片。';
+  if (video.error) throw Error(message);
+  if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) return;
+  await new Promise((resolve,reject) => {
+    function finish(error) {
+      clearTimeout(timer);
+      video.removeEventListener('loadeddata',opened);
+      video.removeEventListener('error',failed);
+      if (error) reject(error);
+      else resolve();
+    }
+    const opened = () => finish();
+    const failed = () => finish(Error(message));
+    const timer = setTimeout(() => finish(Error('等待 USB 預覽畫面逾時，可重新點選影片。')),12000);
+    video.addEventListener('loadeddata',opened);
+    video.addEventListener('error',failed);
+  });
+}
+async function importClip(file) {
+  if (busy) return;
+  loadingClip = file;
+  video.pause();
+  setBusy(true);
+  setText('renderStatus','');
+  setText('importName',file.name);
+  showCameraActivity('正在開啟 ' + file.name);
+  showImportProgress('正在開啟 USB 預覽','讀取 GoPro 的低畫質副本');
+  el('importOverlay').hidden = false;
+  el('frame').setAttribute('aria-busy','true');
+  let ready = false;
+  try {
+    const input = await request('/camera/preview',{ id:file.id });
+    await load({ ...input, isLrv:Boolean(input.media) });
+    if (!input.media) {
+      showCameraActivity('此影片沒有可用的低畫質副本。');
+      return;
+    }
+    await waitForFirstFrame();
+    showCameraActivity('');
+    ready = true;
+  } catch (error) {
+    showCameraActivity('載入 ' + file.name + ' 時發生問題。' + error.message,true);
+    showError(error);
+  }
+  finally {
+    loadingClip = null;
+    el('importOverlay').hidden = true;
+    el('frame').setAttribute('aria-busy','false');
+    setBusy(false);
+    readQueuedTimes();
+  }
+  if (ready) {
+    video.play().catch(error => {
+      if (error.name !== 'NotAllowedError' && error.name !== 'AbortError') showError(error);
+    });
+  }
+}
+
+function playbackNotice(message) {
+  clearTimeout(noticeTimer);
+  setText('shortcutNotice',message);
+  el('shortcutNotice').hidden = false;
+  noticeTimer = setTimeout(() => { el('shortcutNotice').hidden = true; },1450);
+}
+function jumpTo(seconds) {
+  video.currentTime = Math.max(0,Math.min(seconds,video.duration));
+}
+function jumpBy(seconds) {
+  jumpTo(video.currentTime+seconds);
+  playbackNotice((seconds>0 ? '快進 ' : '後退 ') + Math.abs(seconds) + ' 秒');
+}
+function changeVolume(delta) {
+  video.volume = Math.max(0,Math.min(1,Math.round((video.volume+delta)*100)/100));
+  video.muted = false;
+  playbackNotice('音量 ' + Math.round(video.volume*100) + '%');
+}
+function toggleMute() {
+  video.muted = !video.muted;
+  playbackNotice(video.muted ? '已靜音' : '音量 ' + Math.round(video.volume*100) + '%');
+}
+function stepSpeed(direction) {
+  const options = [...el('speed').options];
+  const index = Math.max(0,Math.min(options.length-1,el('speed').selectedIndex+direction));
+  if (applyPlaybackRate(Number(options[index].value))) playbackNotice('播放速度 ' + options[index].label);
+}
+async function stepFrame(direction) {
+  if (!video.paused) return;
+  const media = video.currentSrc;
+  if (!frameTiming || frameTiming.media!==media) {
+    frameTiming = { media, interval:mp4Reader(media,selectedBlob).then(findFrameInterval).catch(() => null) };
+  }
+  const interval = await frameTiming.interval;
+  if (busy || video.currentSrc!==media || !video.paused) return;
+  if (!interval) {
+    playbackNotice('無法讀取這支影片的影格間隔。');
+    return;
+  }
+  const presented = !video.seeking && Number.isFinite(shownFrame) &&
+    Math.abs(video.currentTime-shownFrame)<interval ? shownFrame : video.currentTime;
+  // Seek just inside the destination frame to avoid landing on the previous sample boundary.
+  jumpTo(presented+(direction+0.05)*interval);
+}
+function toggleCaptions() {
+  const tracks = [...video.textTracks].filter(track => ['subtitles','captions'].includes(track.kind));
+  if (!tracks.length) return playbackNotice('這支影片沒有可用字幕。');
+  const showing = tracks.some(track => track.mode==='showing');
+  tracks.forEach((track,i) => { track.mode = !showing && i===0 ? 'showing' : 'disabled'; });
+  playbackNotice(showing ? '字幕已關閉' : '字幕已開啟');
+}
+function jumpChapter(direction) {
+  const track = [...video.textTracks].find(item => item.kind==='chapters');
+  if (track?.mode==='disabled') track.mode = 'hidden';
+  const cues = track?.cues ? [...track.cues] : [];
+  if (!cues.length) {
+    playbackNotice('這支影片沒有章節標記。');
+    return;
+  }
+  const cue = direction>0 ? cues.find(item => item.startTime>video.currentTime+0.1) :
+    cues.findLast(item => item.startTime<video.currentTime-0.1);
+  if (cue) jumpTo(cue.startTime);
+}
+function skipClip(direction) {
+  const query = el('cameraFilter').value.trim().toLowerCase();
+  const files = catalog?.videos.filter(file => file.name.toLowerCase().includes(query)) ?? [];
+  const index = files.findIndex(file => file.id===activeCameraId);
+  const file = files[index+direction];
+  if (file) importClip(file);
+  else playbackNotice(direction>0 ? '沒有下一支影片。' : '沒有上一支影片。');
+}
+function toggleMini(force) {
+  const mini = el('playerShell').classList.toggle('mini',force ?? !el('playerShell').classList.contains('mini'));
+  el('leaveMini').hidden = !mini;
+}
+async function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else {
+      toggleMini(false);
+      await el('playerShell').requestFullscreen();
+    }
+  } catch { playbackNotice('這個瀏覽器無法開啟全螢幕。'); }
+}
+document.addEventListener('fullscreenchange',() => setText('fullscreen',document.fullscreenElement ? '退出全螢幕' : '全螢幕'));
+el('fullscreen').onclick = toggleFullscreen;
+el('leaveMini').onclick = () => toggleMini(false);
+el('shortcutHelp').onclick = () => el('shortcuts').showModal();
+
+const playerKeys = {
+  ' ': () => el('play').click(),
+  k: () => el('play').click(),
+  j: () => jumpBy(-10),
+  l: () => jumpBy(10),
+  arrowleft: () => jumpBy(-5),
+  arrowright: () => jumpBy(5),
+  arrowup: () => changeVolume(0.05),
+  arrowdown: () => changeVolume(-0.05),
+  home: () => jumpTo(0),
+  end: () => jumpTo(video.duration),
+  m: toggleMute,
+  ',': () => stepFrame(-1),
+  '.': () => stepFrame(1),
+  '<': () => stepSpeed(-1),
+  '>': () => stepSpeed(1),
+  f: toggleFullscreen,
+  t: () => el('workspace').classList.toggle('theater'),
+  i: () => document.fullscreenElement ? document.exitFullscreen().then(() => toggleMini(true)) : toggleMini(),
+  c: toggleCaptions,
+  'shift+n': () => skipClip(1),
+  'shift+p': () => skipClip(-1),
+  'chapter+arrowleft': () => jumpChapter(-1),
+  'chapter+arrowright': () => jumpChapter(1),
+  mediaplaypause: () => el('play').click(),
+  mediaplay: () => video.play().catch(showError),
+  mediapause: () => video.pause(),
+  mediastop: () => { video.pause(); jumpTo(0); },
+  mediatracknext: () => skipClip(1),
+  mediatrackprevious: () => skipClip(-1)
+};
+const repeatingKeys = new Set(['j','l','arrowleft','arrowright','arrowup','arrowdown',',','.','<','>']);
+document.addEventListener('keydown',event => {
+  if (event.defaultPrevented || event.isComposing || event.metaKey) return;
+  const target = event.target;
+  if (target instanceof HTMLElement && target.closest('input:not(#seek),select,textarea,[contenteditable]:not([contenteditable=false])')) return;
+  const key = event.key.toLowerCase();
+  if (!event.ctrlKey && !event.altKey && key==='?') {
+    event.preventDefault();
+    if (!event.repeat) {
+      if (el('shortcuts').open) el('shortcuts').close();
+      else el('shortcuts').showModal();
+    }
+    return;
+  }
+  if (el('shortcuts').open) {
+    if (key==='escape') {
+      event.preventDefault();
+      el('shortcuts').close();
+    }
+    return;
+  }
+  if (busy) return;
+  if (!event.ctrlKey && !event.altKey && key==='/' && !el('cameraFilter').disabled) {
+    event.preventDefault();
+    el('workspace').classList.remove('theater');
+    el('cameraFilter').focus();
+    return;
+  }
+  if (key==='escape' && !document.fullscreenElement && el('playerShell').classList.contains('mini')) {
+    toggleMini(false);
+    return;
+  }
+  if (key===' ' && target instanceof Element && target.closest('button,a')) return;
+  const chapter = (event.ctrlKey && !event.altKey) || (event.altKey && !event.ctrlKey && /Mac/.test(navigator.platform));
+  if (event.ctrlKey || event.altKey) {
+    if (!chapter || !['arrowleft','arrowright'].includes(key)) return;
+  }
+  const action = chapter ? 'chapter+'+key : event.shiftKey && ['n','p'].includes(key) ? 'shift+'+key : key;
+  const percent = !event.shiftKey && !chapter && /^[0-9]$/.test(key);
+  const playable = !el('play').disabled;
+  if (!playable && !['shift+n','shift+p','mediatracknext','mediatrackprevious'].includes(action)) return;
+  if (!percent && !Object.hasOwn(playerKeys,action)) return;
+  event.preventDefault();
+  if (event.repeat && !repeatingKeys.has(key)) return;
+  if (percent) jumpTo(video.duration*Number(key)/10);
+  else playerKeys[action]();
+});
+if ('mediaSession' in navigator) {
+  const mediaKeys = {
+    play:'mediaplay', pause:'mediapause', stop:'mediastop',
+    nexttrack:'mediatracknext', previoustrack:'mediatrackprevious'
+  };
+  for (const [media,key] of Object.entries(mediaKeys)) {
+    try {
+      navigator.mediaSession.setActionHandler(media,() => {
+        if (!busy && (!el('play').disabled || media.endsWith('track'))) playerKeys[key]();
+      });
+    } catch {}
+  }
+}
+
+if (desktop) {
+  el('cameraFilter').oninput = () => { if (catalog) drawCameraList(); };
+  el('cameraRefresh').onclick = () => {
+    for (const [id,time] of captureTimes) {
+      if (time.error) captureTimes.delete(id);
+    }
+    if (catalog) drawCameraList();
+    scanCamera();
+  };
+  scanCamera();
+  setInterval(scanCamera, 5000);
+  request('/initial').then(input => {
+    if (input && !source && !busy) return load(input);
+  }).catch(showError);
+} else {
+  el('cameraPanel').hidden = true;
+  el('workspace').classList.add('local');
+}
+</script></html>

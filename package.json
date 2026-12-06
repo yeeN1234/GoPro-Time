@@ -1,0 +1,22 @@
+{
+  "name": "gopro-time",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Windows 上的 GoPro USB 影片預覽與拍攝時間浮水印工具",
+  "license": "UNLICENSED",
+  "os": ["win32"],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node GoPro-Time.cjs --open",
+    "test": "node GoPro-Time.test.cjs"
+  },
+  "files": [
+    "GoPro-Metadata.js",
+    "GoPro-Time.cjs",
+    "GoPro-Time.cmd",
+    "GoPro-Time.html",
+    "GoPro-Time.test.cjs"
+  ]
+}
